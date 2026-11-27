@@ -51,7 +51,7 @@ class PamRenderGallerySitemap(Sitemap):
 class OsnGallerySitemap(Sitemap):
     changefreq = "monthly"
     priority = 0.5
-    categories = ("aks", "obj", "vid")
+    categories = ("aks", "vid")
 
     def items(self):
         return self.categories

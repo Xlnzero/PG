@@ -59,7 +59,7 @@ def contact_view(request):
                 error_message = "Сообщение не отправлено. Проверьте не включен ли у вас VPN. Или позвоните нам на прямую +375 29 2222 759"
     else:
         form = ContactForm()
-    return render(request, "main/contact.html", context={'menu': menu, 'title': title, "form": form, "success_message": success_message, "error_message": error_message})
+    return render(request, "main/contact.html", context={'menu': menu, 'title': title, 'description': "Оставьте заявку на звонок в мастерскую ПАНГРАН в Гродно. Обсудим изготовление памятника из гранита и ответим на вопросы.", "form": form, "success_message": success_message, "error_message": error_message})
 
 
 
@@ -87,15 +87,30 @@ def index(request):
 
 def about(request):
     title = get_title_from_menu(menu, 'about')
-    return render(request, 'main/about.html',  context={'menu': menu, 'title': title})
+    description = "ПАНГРАН — мастерская памятников из натурального гранита в Гродно. Собственное производство, помощь с выбором и изготовлением памятников."
+    return render(request, 'main/about.html', context={
+        'menu': menu,
+        'title': title,
+        'description': description
+    })
 
 def pam(request):
     title = get_title_from_menu(menu, 'pam')
-    return render(request, 'main/pam.html', context={'menu': menu, 'title': title})
+    description = "Гранитные памятники ПАНГРАН: каталог моделей одиночных, двойных и семейных памятников. Выбор формы и вариантов оформления."
+    return render(request, 'main/pam.html', context={
+        'menu': menu,
+        'title': title,
+        'description': description
+    })
 
 def pam_got(request):
     title = get_title_from_menu(menu, 'pam_got')
-    return render(request, 'main/pam_got.html', context={'menu': menu, 'title': title})
+    description = "Фотографии готовых памятников мастерской ПАНГРАН. Примеры выполненных работ из натурального гранита: одиночные, двойные и эксклюзивные памятники."
+    return render(request, 'main/pam_got.html', context={
+        'menu': menu,
+        'title': title,
+        'description': description
+    })
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -118,6 +133,15 @@ def pam_got_gallery(request, category):
     }
 
     title = title_map.get(category, 'Категория не найдена')
+    description_map = {
+        'zv': "Фотографии готовых гранитных цветников мастерской ПАНГРАН в Гродно. Примеры форм и вариантов оформления.",
+        'od': "Фото готовых одиночных памятников из гранита от мастерской ПАНГРАН в Гродно. Примеры форм и исполнения.",
+        'pol': "Фото готовых полуторных памятников из натурального гранита мастерской ПАНГРАН в Гродно. Примеры работ.",
+        'dv': "Фото готовых двойных гранитных памятников мастерской ПАНГРАН в Гродно. Примеры форм и оформления.",
+        'vip': "Фотографии эксклюзивных памятников из гранита от мастерской ПАНГРАН в Гродно. Нестандартные формы и оформление.",
+        'dr': "Другие готовые работы мастерской ПАНГРАН из натурального камня. Фото изделий и вариантов исполнения.",
+    }
+    description = description_map.get(category, "Фотографии готовых работ мастерской ПАНГРАН из натурального камня.")
 
     # Путь к базовой папке
     folder_base_path = os.path.join(
@@ -127,7 +151,8 @@ def pam_got_gallery(request, category):
     if not os.path.exists(folder_base_path):
         return render(request, 'main/pam_got_gallery.html', {
             'title': title,
-            'gallery': [],
+            'description': description,
+'gallery': [],
             'base_folder': category,
         })
 
@@ -165,7 +190,9 @@ def pam_got_gallery(request, category):
 
     context = {
         'title': title,
-        'gallery': gallery,
+        'description': description,
+'gallery': gallery,
+        'description': description,
         'base_folder': category,
         'menu': menu,
     }
@@ -179,16 +206,14 @@ def aks(request):
 
 
 
-def obj(request):
-    return osn_gallery(request, 'obj')
-
 
 def vid(request):
     return osn_gallery(request, 'vid')
 
 def cat(request):
     title = 'Каталог ПАНГРАН'
-    return render(request, 'main/cat.html',  context={'menu': menu, 'title': title})
+    description = "Каталог ПАНГРАН: изделия мастерской из натурального камня, модели памятников и варианты оформления."
+    return render(request, 'main/cat.html', context={'menu': menu, 'title': title, 'description': description})
 
 
 import os
@@ -233,19 +258,22 @@ def model(request):
             preview_images[folder] = None
 
     title = '3D модели'
+    description = "Интерактивные 3D-модели памятников ПАНГРАН. Рассмотрите варианты изделий со всех сторон перед выбором оформления."
     context = {
         'folders': folders,
         'preview_images': preview_images,
         'title': title,
-        'hide_names': True,  # на этой странице убираем блок
-        'menu': menu  # убедитесь, что переменная menu доступна
+        'description': description,
+        'hide_names': True,
+        'menu': menu
     }
     return render(request, 'main/model_360.html', context)
 
 
 def about_mo(request):
     title = 'Мобильный офис Пангран'
-    return render(request, 'main/about_mo.html', context={'menu': menu, 'title': title})
+    description = "Мобильный офис ПАНГРАН: узнайте о возможностях консультации по изготовлению памятников и изделиям из натурального гранита."
+    return render(request, 'main/about_mo.html', context={'menu': menu, 'title': title, 'description': description})
 
 
 
@@ -288,6 +316,14 @@ def pam_render_gallery(request, category):
 
     # Получаем заголовок категории
     title = title_map.get(category, 'Категория не найдена')
+    description_map = {
+        'zv': "Модели гранитных цветников для оформления места захоронения. Варианты форм и дизайна от ПАНГРАН в Гродно.",
+        'od': "Модели одиночных памятников из гранита: формы и варианты оформления от мастерской ПАНГРАН в Гродно.",
+        'pol': "Модели полуторных гранитных памятников. Примеры форм и оформления от мастерской ПАНГРАН в Гродно.",
+        'dv': "Модели двойных памятников из натурального гранита. Варианты оформления от мастерской ПАНГРАН в Гродно.",
+        'vip': "Эксклюзивные модели памятников из гранита. Нестандартные формы и варианты оформления ПАНГРАН в Гродно.",
+    }
+    description = description_map.get(category, "Модели гранитных памятников мастерской ПАНГРАН.")
 
     # Путь к базовой папке
     folder_base_path = os.path.join(BASE_DIR, 'main', 'static', 'main', 'img', 'PAM', category)
@@ -313,6 +349,8 @@ def pam_render_gallery(request, category):
     context = {
         'menu': menu,
         'title': title,
+        'description': description,
+'description': description,
         'images': images,
         'category': category,
         'folders': zip(sorted_folders, display_folders),  # Передаем пару (реальное имя, отображаемое имя)
@@ -339,21 +377,27 @@ def osn_gallery(request, category):
     # Маппинг заголовка и основной папки
     title_map = {
         'aks': 'Аксессуары',
-        'obj': 'Наши работы',
         'vid': 'Виды гранита',
     }
     base_path_map = {
         'aks': '1 Аксессуары',
-        'obj': '2 Наши работы',
         'vid': '3 Виды гранита',
     }
 
+    description_map = {
+        'aks': "Аксессуары для памятников из натурального камня. Каталог изделий и вариантов оформления от мастерской ПАНГРАН в Гродно.",
+        'vid': "Виды гранита для памятников: фотографии и примеры натурального камня, доступного для изготовления изделий ПАНГРАН.",
+    }
+
     title = title_map.get(category, 'Категория не найдена')
+    description = description_map.get(category, "Изделия и работы мастерской ПАНГРАН из натурального камня.")
     base_folder = base_path_map.get(category)
     if not base_folder:
-        return render(request, 'main/osn_gallery.html', {'title': title, 'gallery': []})
+        return HttpResponseNotFound("Страница не найдена")
 
     base_path = os.path.join(BASE_DIR, 'main', 'static', 'main', 'img', 'DRUG', base_folder)
+    if not os.path.isdir(base_path):
+        return HttpResponseNotFound("Страница не найдена")
 
     # Получаем список подпапок (например, "1 Гравировка", "2 ...")
     subfolders = [f for f in os.listdir(base_path) if os.path.isdir(os.path.join(base_path, f))]
@@ -382,6 +426,7 @@ def osn_gallery(request, category):
         'menu': menu,  # убедитесь, что переменная menu определена
         'title': title,
         'gallery': gallery,
+        'description': description,
         'base_folder': base_folder,  # используется при формировании полного пути к файлам
     }
 
