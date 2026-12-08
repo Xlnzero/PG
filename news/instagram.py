@@ -87,3 +87,19 @@ def publish_post(post):
     post.instagram_error = ""
     post.save(update_fields=["instagram_media_id", "published_to_instagram", "instagram_error"])
     return media_id
+
+
+def delete_media(media_id):
+    """Удаляет пост (целиком, вместе с каруселью) из Instagram. Нужны права токена на удаление."""
+    try:
+        resp = requests.delete(f"{GRAPH}/{media_id}",
+                               params={"access_token": settings.INSTAGRAM_ACCESS_TOKEN}, timeout=60)
+        data = resp.json()
+    except Exception as e:
+        raise InstagramError(f"связь с Instagram: {type(e).__name__}: {clean(e)}")
+    if "error" in data:
+        err = data["error"]
+        raise InstagramError(
+            f"Instagram отказал: {err.get('message')} "
+            f"(код {err.get('code')}/{err.get('error_subcode')})")
+    return True

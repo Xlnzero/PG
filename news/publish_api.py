@@ -1,4 +1,6 @@
 import hmac
+import json
+import re
 import requests
 import os
 
@@ -7,7 +9,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from .instagram import publish_post, clean
+from .instagram import publish_post, clean, delete_media
 from .models import Post, PostPhoto
 
 
@@ -42,16 +44,18 @@ def api_publish(request):
     caption = request.POST.get("tg_caption", "").replace("@@LINK@@", result["url"])
     if caption and settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_CHANNEL_ID:
         try:
-            send_telegram(post, caption)
+            ids = send_telegram(post, caption)
             post.published_to_telegram = True
             post.save(update_fields=["published_to_telegram"])
             result["telegram"] = "ok"
+            result["telegram_ids"] = ids
         except Exception as e:
             result["telegram_error"] = str(e).replace(settings.TELEGRAM_BOT_TOKEN, "***")[:300]
     return JsonResponse(result)
 
 
 def send_telegram(post, caption):
+    """Отправляет пост в канал и возвращает номера отправленных сообщений."""
     api = "https://api.telegram.org/bot" + settings.TELEGRAM_BOT_TOKEN
     chat = settings.TELEGRAM_CHANNEL_ID
     photos = list(post.photos.all())[:10]
@@ -64,7 +68,6 @@ def send_telegram(post, caption):
         r = requests.post(api + "/sendPhoto", data={"chat_id": chat, "caption": caption},
                           files={"photo": blobs[0]}, timeout=120)
     else:
-        import json
         media, files = [], {}
         for i, b in enumerate(blobs):
             files["f%d" % i] = b
@@ -78,6 +81,76 @@ def send_telegram(post, caption):
     j = r.json()
     if not j.get("ok"):
         raise RuntimeError("Telegram: " + str(j.get("description")))
+    res = j.get("result")
+    if isinstance(res, list):
+        return [m.get("message_id") for m in res if m.get("message_id")]
+    if isinstance(res, dict) and res.get("message_id"):
+        return [res["message_id"]]
+    return []
+
+
+def _secret_ok(request):
+    secret = os.environ.get("PUBLISH_API_SECRET", "")
+    got = request.headers.get("X-Publish-Secret", "")
+    return bool(secret) and hmac.compare_digest(got.encode("utf-8"), secret.encode("utf-8"))
+
+
+def _slug_from(value):
+    m = re.search(r"/news/([^/]+)/?", value or "")
+    return m.group(1) if m else (value or "").strip()
+
+
+@csrf_exempt
+@require_POST
+def api_unpublish(request):
+    """Удаление публикации: Instagram, сообщения Telegram и пост на сайте.
+    Защита: секрет в заголовке. Параметры: site_url (или slug), telegram_ids (через запятую),
+    instagram_id (необязательно: иначе берётся из поста), dry_run=1 (только показать, что будет удалено).
+    Удаляются только посты, созданные через API (source=admin)."""
+    if not _secret_ok(request):
+        return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
+    slug = _slug_from(request.POST.get("site_url") or request.POST.get("slug") or "")
+    post = Post.objects.filter(slug=slug).first() if slug else None
+    if post is not None and post.source != "admin":
+        return JsonResponse({"ok": False, "error": "пост не из API (source=%s), не удаляю" % post.source}, status=400)
+    ig_id = (request.POST.get("instagram_id") or (post.instagram_media_id if post else "") or "").strip()
+    tg_ids = [int(x) for x in re.findall(r"\d+", request.POST.get("telegram_ids", ""))]
+    result = {"ok": True, "post_found": post is not None, "instagram_id": ig_id, "telegram_ids": tg_ids}
+    if request.POST.get("dry_run") == "1":
+        result["dry_run"] = True
+        return JsonResponse(result)
+
+    if ig_id:
+        try:
+            delete_media(ig_id)
+            result["instagram"] = "удалено"
+        except Exception as e:
+            result["instagram"] = "ошибка: " + clean(e)[:300]
+
+    token = settings.TELEGRAM_BOT_TOKEN
+    if tg_ids and token and settings.TELEGRAM_CHANNEL_ID:
+        done, failed = [], []
+        for mid in tg_ids:
+            try:
+                r = requests.post("https://api.telegram.org/bot" + token + "/deleteMessage",
+                                  data={"chat_id": settings.TELEGRAM_CHANNEL_ID, "message_id": mid}, timeout=30)
+                j = r.json()
+                if j.get("ok"):
+                    done.append(mid)
+                else:
+                    failed.append("%s: %s" % (mid, j.get("description")))
+            except Exception as e:
+                failed.append("%s: %s" % (mid, str(e).replace(token, "***")[:100]))
+        result["telegram"] = "удалено: %d" % len(done) + ("; ошибки: " + " | ".join(failed) if failed else "")
+    elif tg_ids:
+        result["telegram"] = "не удалено: нет токена или id канала"
+
+    if post is not None:
+        post.delete()
+        result["site"] = "удалён"
+    else:
+        result["site"] = "пост не найден (возможно, уже удалён)"
+    return JsonResponse(result)
 
 
 @csrf_exempt
