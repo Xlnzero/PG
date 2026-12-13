@@ -1,0 +1,40 @@
+{% extends "review/base.html" %}
+{% block content %}
+<div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;">
+  <a class="btn {% if active_status == 'pending' %}active{% endif %}" href="?status=pending">На проверке ({{ counts.pending }})</a>
+  <a class="btn {% if active_status == 'approved' %}active{% endif %}" href="?status=approved">Одобрено ({{ counts.approved }})</a>
+  <a class="btn {% if active_status == 'publish_now' %}active{% endif %}" href="?status=publish_now">Опубликовать сейчас ({{ counts.publish_now }})</a>
+  <a class="btn {% if active_status == 'rework' %}active{% endif %}" href="?status=rework">На доработку ({{ counts.rework }})</a>
+  <a class="btn {% if active_status == 'all' %}active{% endif %}" href="?status=all">Все ({{ counts.all }})</a>
+</div>
+
+{% if groups %}
+<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:16px;">
+  {% for g in groups %}
+  <a href="/review/{{ g.pk }}/" style="text-decoration:none; color:inherit; background:#1b1f24; border:1px solid #2a3038; border-radius:12px; overflow:hidden; box-shadow:0 4px 14px rgba(0,0,0,.35); display:flex; flex-direction:column;">
+    {% with first=g.photos.first %}
+      {% if first %}
+        <img src="{{ first.image.url }}" style="width:100%; height:190px; object-fit:cover; background:#0d0f12;">
+      {% else %}
+        <div style="height:190px; background:#0d0f12; display:flex; align-items:center; justify-content:center; color:#6b7280;">Нет фото</div>
+      {% endif %}
+    {% endwith %}
+    <div style="padding:12px 14px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+        <strong style="color:#f3f4f6;">{{ g.group_name }}</strong>
+        <span class="badge badge-{{ g.status }}">{{ g.get_status_display }}</span>
+      </div>
+      <div style="font-size:13px; color:#9ca3af; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;">
+        {{ g.post_text|default:"(текст пустой)" }}
+      </div>
+      <div style="margin-top:8px; font-size:12px; color:#6b7280;">Фото: {{ g.photos.count }}</div>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div style="background:#1b1f24; border:1px solid #2a3038; padding:32px; border-radius:12px; text-align:center; color:#9ca3af;">
+  Групп в этом разделе пока нет.
+</div>
+{% endif %}
+{% endblock %}

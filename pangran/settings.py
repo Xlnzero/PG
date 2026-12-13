@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     'django.contrib.sitemaps',
     'main',
     'news',
+    'review',
 ]
 
 

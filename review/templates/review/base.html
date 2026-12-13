@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Проверка публикаций{% endblock %}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #121417; color: #e5e7eb; }
+  header { background: #0b0d0f; border-bottom: 1px solid #262b33; color: #f3f4f6; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; }
+  header a { color: #f3f4f6; text-decoration: none; font-weight: 600; letter-spacing: .2px; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid transparent; }
+  .badge-pending { background: #332914; color: #eab308; border-color: #4d3d1c; }
+  .badge-approved { background: #133325; color: #6ee7b7; border-color: #1d4d38; }
+  .badge-publish_now { background: #162b47; color: #93c5fd; border-color: #244470; }
+  .badge-rework { background: #3b1919; color: #fca5a5; border-color: #5c2626; }
+  .wrap { max-width: 1280px; margin: 20px auto; padding: 0 16px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; border-radius: 8px; border: 1px solid #363d47; background: #22262e; cursor: pointer; font-size: 14px; font-weight: 500; text-decoration: none; color: #e5e7eb; }
+  .btn:hover { background: #2c313b; }
+  .btn:disabled { opacity: .55; cursor: wait; }
+  .btn-primary { background: #284b7e; border-color: #3864a3; color: #f9fafb; }
+  .btn-primary:hover { background: #315a96; }
+  .btn-green { background: #1c6346; border-color: #25805b; color: #f9fafb; }
+  .btn-green:hover { background: #237855; }
+  .btn-red { background: #7f2929; border-color: #9e3535; color: #f9fafb; }
+  .btn-red:hover { background: #963232; }
+  .btn.active { background: #e5e7eb; color: #111827; border-color: #e5e7eb; }
+</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+<header>
+  <a href="/review/">PANGRAN · Проверка публикаций</a>
+  <div style="font-size: 13px; color: #9ca3af;">{{ request.user.username }}{% if request.user.is_superuser %} · <a href="/admin/" style="font-weight:400; color:#d1d5db;">Админка</a>{% endif %} · <a href="/admin/logout/?next=/review/" style="font-weight:400; color:#d1d5db;">Выйти</a></div>
+</header>
+<div class="wrap">{% block content %}{% endblock %}</div>
+</body>
+</html>

@@ -1,0 +1,14 @@
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path("", views.review_list, name="review_list"),
+    path("<int:pk>/", views.review_detail, name="review_detail"),
+    path("<int:pk>/action/", views.review_action, name="review_action"),
+    path("<int:pk>/photo/<int:photo_pk>/save/", views.review_save_photo, name="review_save_photo"),
+    path("<int:pk>/photo/<int:photo_pk>/delete/", views.review_delete_photo, name="review_delete_photo"),
+    path("api/push/", views.api_push, name="review_api_push"),
+    path("api/status/", views.api_status, name="review_api_status"),
+    path("api/ack/", views.api_ack, name="review_api_ack"),
+    path("api/notify/", views.api_notify, name="review_api_notify"),
+]

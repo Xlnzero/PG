@@ -1,0 +1,255 @@
+import hmac
+import json
+import os
+import requests
+from django.conf import settings
+from django.contrib.admin.views.decorators import staff_member_required
+from django.core.files.base import ContentFile
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+
+from .models import ReviewGroup, ReviewPhoto
+
+
+def _check_secret(request):
+    secret = os.environ.get("PUBLISH_API_SECRET", "")
+    got = request.headers.get("X-Publish-Secret", "")
+    return bool(secret) and hmac.compare_digest(got.encode("utf-8"), secret.encode("utf-8"))
+
+
+@staff_member_required
+def review_list(request):
+    status = request.GET.get("status", "pending")
+    qs = ReviewGroup.objects.prefetch_related("photos")
+    if status in ("pending", "approved", "publish_now", "rework", "synced"):
+        qs = qs.filter(status=status)
+    else:
+        qs = qs.exclude(status="synced")
+    return render(request, "review/list.html", {
+        "groups": qs,
+        "active_status": status,
+        "counts": {
+            "all": ReviewGroup.objects.exclude(status="synced").count(),
+            "pending": ReviewGroup.objects.filter(status="pending").count(),
+            "approved": ReviewGroup.objects.filter(status="approved").count(),
+            "publish_now": ReviewGroup.objects.filter(status="publish_now").count(),
+            "rework": ReviewGroup.objects.filter(status="rework").count(),
+        },
+    })
+
+
+@staff_member_required
+def review_detail(request, pk):
+    group = get_object_or_404(ReviewGroup.objects.prefetch_related("photos"), pk=pk)
+    return render(request, "review/detail.html", {
+        "group": group,
+        "photos": group.photos.all(),
+    })
+
+
+@staff_member_required
+@require_POST
+def review_action(request, pk):
+    group = get_object_or_404(ReviewGroup, pk=pk)
+    group.post_text = request.POST.get("post_text", group.post_text).strip()
+    group.reviewer_comment = request.POST.get("reviewer_comment", "").strip()
+    action = request.POST.get("action", "")
+    if action == "approve":
+        group.status = "approved"
+    elif action == "publish_now":
+        group.status = "publish_now"
+    elif action == "rework":
+        group.status = "rework"
+    group.save()
+    return redirect("/review/?status=pending")
+
+
+@staff_member_required
+@require_POST
+def review_save_photo(request, pk, photo_pk):
+    photo = get_object_or_404(ReviewPhoto, pk=photo_pk, group_id=pk)
+    f = request.FILES.get("image")
+    if not f:
+        return JsonResponse({"ok": False, "error": "Нет файла"}, status=400)
+
+    old_name = photo.image.name
+    base_name = os.path.basename(old_name) if old_name else f"photo_{photo.pk}.jpg"
+    if old_name:
+        photo.image.storage.delete(old_name)
+    photo.image.save(base_name, ContentFile(f.read()), save=False)
+
+    for field in ("crop_x", "crop_y", "crop_w", "crop_h"):
+        if field in request.POST:
+            try:
+                setattr(photo, field, int(float(request.POST[field])))
+            except ValueError:
+                pass
+
+    photo.save()
+    return JsonResponse({
+        "ok": True,
+        "url": photo.image.url,
+        "crop_x": photo.crop_x,
+        "crop_y": photo.crop_y,
+        "crop_w": photo.crop_w,
+        "crop_h": photo.crop_h,
+    })
+
+
+@staff_member_required
+@require_POST
+def review_delete_photo(request, pk, photo_pk):
+    photo = get_object_or_404(ReviewPhoto, pk=photo_pk, group_id=pk)
+    for f in (photo.image, photo.original_image, photo.base_blurred_image):
+        if f:
+            f.delete(save=False)
+    photo.delete()
+    return JsonResponse({"ok": True})
+
+
+@csrf_exempt
+@require_POST
+def api_push(request):
+    if not _check_secret(request):
+        return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
+    group_name = request.POST.get("group_name", "").strip()
+    post_text = request.POST.get("post_text", "").strip()
+    notes = request.POST.get("notes", "").strip()
+    files = request.FILES.getlist("photos")
+    orig_files = request.FILES.getlist("originals")
+    blur_files = request.FILES.getlist("base_blurred")
+
+    if not group_name or not files:
+        return JsonResponse({"ok": False, "error": "Нужны group_name и photos"}, status=400)
+
+    try:
+        ratio = float(request.POST.get("aspect_ratio", "0.8"))
+    except ValueError:
+        ratio = 0.8
+    ratio = min(1.91, max(0.8, ratio))
+
+    crops = []
+    if request.POST.get("crops"):
+        try:
+            crops = json.loads(request.POST["crops"])
+        except Exception:
+            crops = []
+
+    group, _ = ReviewGroup.objects.get_or_create(group_name=group_name)
+    for old_p in group.photos.all():
+        for f in (old_p.image, old_p.original_image, old_p.base_blurred_image):
+            if f:
+                f.delete(save=False)
+        old_p.delete()
+
+    group.post_text = post_text
+    group.notes = notes
+    group.aspect_ratio = ratio
+    group.reviewer_comment = ""
+    group.status = "pending"
+    group.save()
+
+    orig_map = {os.path.basename(f.name): f for f in orig_files}
+    blur_map = {os.path.basename(f.name): f for f in blur_files}
+    for idx, f in enumerate(files[:10]):
+        bn = os.path.basename(f.name)
+        orig_f = orig_map.get(bn) or (orig_files[idx] if idx < len(orig_files) else None)
+        blur_f = blur_map.get(bn) or (blur_files[idx] if idx < len(blur_files) else None)
+        c = crops[idx] if idx < len(crops) and isinstance(crops[idx], dict) else {}
+        ReviewPhoto.objects.create(
+            group=group,
+            image=f,
+            original_image=orig_f,
+            base_blurred_image=blur_f,
+            crop_x=int(c.get("x", 0)),
+            crop_y=int(c.get("y", 0)),
+            crop_w=int(c.get("w", 0)),
+            crop_h=int(c.get("h", 0)),
+            order=idx,
+        )
+
+    return JsonResponse({"ok": True, "id": group.pk, "url": f"/review/{group.pk}/"})
+
+
+@csrf_exempt
+def api_status(request):
+    if not _check_secret(request):
+        return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
+    active = ReviewGroup.objects.exclude(status="synced").prefetch_related("photos")
+    items = []
+    for g in active:
+        items.append({
+            "id": g.pk,
+            "group_name": g.group_name,
+            "status": g.status,
+            "aspect_ratio": g.aspect_ratio,
+            "post_text": g.post_text,
+            "reviewer_comment": g.reviewer_comment,
+            "photos": [
+                {
+                    "name": os.path.basename(p.image.name),
+                    "path": p.image.url,
+                    "url": settings.SITE_URL.rstrip("/") + p.image.url,
+                }
+                for p in g.photos.all()
+            ],
+        })
+    return JsonResponse({
+        "ok": True,
+        "counts": {
+            "pending": active.filter(status="pending").count(),
+            "approved": active.filter(status="approved").count(),
+            "publish_now": active.filter(status="publish_now").count(),
+            "rework": active.filter(status="rework").count(),
+        },
+        "groups": items,
+    })
+
+
+@csrf_exempt
+@require_POST
+def api_ack(request):
+    if not _check_secret(request):
+        return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
+    name = request.POST.get("group_name", "").strip()
+    group = ReviewGroup.objects.filter(group_name=name).first()
+    if not group:
+        return JsonResponse({"ok": False, "error": "not found"}, status=404)
+    for p in group.photos.all():
+        for f in (p.image, p.original_image, p.base_blurred_image):
+            if f:
+                f.delete(save=False)
+    group.photos.all().delete()
+    group.status = "synced"
+    group.save(update_fields=["status", "updated_at"])
+    return JsonResponse({"ok": True})
+
+
+@csrf_exempt
+@require_POST
+def api_notify(request):
+    if not _check_secret(request):
+        return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
+    token = settings.TELEGRAM_BOT_TOKEN
+    chat = os.environ.get("TELEGRAM_REVIEW_CHAT_ID", "").strip()
+    text = request.POST.get("text", "").strip()[:4000]
+    if not (token and chat and text):
+        return JsonResponse({"ok": False, "error": "нет TELEGRAM_BOT_TOKEN, TELEGRAM_REVIEW_CHAT_ID или текста"}, status=400)
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            data={"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": "true"},
+            timeout=30,
+        )
+        j = r.json()
+    except Exception as e:
+        return JsonResponse({"ok": False, "error": str(e).replace(token, "***")[:300]}, status=502)
+    if not j.get("ok"):
+        return JsonResponse({
+            "ok": False,
+            "error": str(j.get("description")),
+            "migrate_to": (j.get("parameters") or {}).get("migrate_to_chat_id"),
+        }, status=502)
+    return JsonResponse({"ok": True})

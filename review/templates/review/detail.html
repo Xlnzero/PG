@@ -1,0 +1,819 @@
+{% extends "review/base.html" %}
+{% block title %}{{ group.group_name }} — Проверка{% endblock %}
+{% block head %}
+<style>
+  .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: #1b1f24; border: 1px solid #2a3038; border-radius: 12px; padding: 16px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+  .thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .thumb { border: 2px solid #2a3038; border-radius: 8px; overflow: hidden; cursor: pointer; width: 76px; height: 76px; background: #0d0f12; }
+  .thumb.selected { border-color: #60a5fa; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .preview-wrap { position: relative; background: #0b0d10; border: 1px solid #262b33; border-radius: 10px; display: flex; justify-content: center; align-items: center; min-height: 360px; overflow: hidden; }
+  .preview-wrap img { max-width: 100%; max-height: 68vh; display: block; }
+  .preview-bar { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 10px; }
+  textarea { width: 100%; background: #121417; color: #f3f4f6; border: 1px solid #303742; border-radius: 8px; padding: 10px; font-family: inherit; font-size: 14px; line-height: 1.45; resize: vertical; }
+
+  .modal { display: none; position: fixed; inset: 0; z-index: 1000; background: #0b0d10; flex-direction: column; }
+  .modal.open { display: flex; }
+  .modal-top { background: #14171c; border-bottom: 1px solid #262b33; color: #fff; padding: 8px 14px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; user-select: none; }
+  .modal-top .btn { background: #374151; color: #f9fafb; border-color: #4b5563; padding: 6px 10px; font-size: 13px; }
+  .modal-top .btn:hover { background: #4b5563; }
+  .modal-top .btn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .modal-top .btn-green { background: #059669; border-color: #059669; }
+  .modal-body { flex: 1; position: relative; overflow: hidden; }
+  #canvasViewport { width: 100%; height: 100%; position: relative; overflow: hidden; touch-action: none; }
+  #editorCanvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; cursor: crosshair; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
+  .sep { width: 1px; height: 22px; background: #4b5563; margin: 0 2px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+  <a class="btn" href="/review/">← К списку</a>
+  <h2 style="margin:0; font-size:20px;">{{ group.group_name }}</h2>
+  <span class="badge badge-{{ group.status }}">{{ group.get_status_display }}</span>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div class="thumbs" id="thumbs">
+      {% for p in photos %}
+      <div class="thumb {% if forloop.first %}selected{% endif %}"
+           data-id="{{ p.pk }}"
+           data-url="{{ p.image.url }}"
+           data-orig-url="{% if p.original_image %}{{ p.original_image.url }}{% else %}{{ p.image.url }}{% endif %}"
+           data-blur-url="{% if p.base_blurred_image %}{{ p.base_blurred_image.url }}{% elif p.original_image %}{{ p.original_image.url }}{% else %}{{ p.image.url }}{% endif %}"
+           data-cx="{{ p.crop_x }}" data-cy="{{ p.crop_y }}" data-cw="{{ p.crop_w }}" data-ch="{{ p.crop_h }}">
+        <img src="{{ p.image.url }}?v={{ group.updated_at.timestamp|floatformat:0 }}" alt="photo">
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="preview-wrap">
+      <img id="previewImg" src="" alt="Нет фото">
+    </div>
+
+    <div class="preview-bar">
+      <button type="button" class="btn btn-red" id="btnDeletePhoto">🗑 Удалить фото</button>
+      <button type="button" class="btn btn-primary" id="btnOpenEditor">✎ Редактировать фото</button>
+    </div>
+  </div>
+
+  <div class="card">
+    {% if group.notes %}
+    <details style="margin-bottom:12px; background:#14171b; border:1px solid #2a3038; color:#d1d5db; padding:10px; border-radius:8px;">
+      <summary style="cursor:pointer; font-weight:600; font-size:13px;">Справка по группе</summary>
+      <pre style="white-space:pre-wrap; font-size:12px; margin:8px 0 0;">{{ group.notes }}</pre>
+    </details>
+    {% endif %}
+
+    <form method="post" action="/review/{{ group.pk }}/action/" id="reviewForm">
+      {% csrf_token %}
+      <label style="display:block; font-weight:600; margin-bottom:6px;">Текст публикации</label>
+      <textarea name="post_text" rows="16" id="postText">{{ group.post_text }}</textarea>
+      <div style="font-size:12px; color:#9ca3af; margin:4px 0 12px;">Символов: <span id="charCount">0</span></div>
+
+      <label style="display:block; font-weight:600; margin-bottom:6px;">Комментарий (если на доработку)</label>
+      <textarea name="reviewer_comment" rows="2" placeholder="Что поправить...">{{ group.reviewer_comment }}</textarea>
+
+      <input type="hidden" name="action" id="formAction" value="approve">
+      <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:14px;">
+        <button type="button" class="btn btn-green" onclick="submitReview('approve')">✓ Одобрить</button>
+        <button type="button" class="btn btn-primary" onclick="submitReview('publish_now')">⚡ Опубликовать сейчас</button>
+        <button type="button" class="btn btn-red" onclick="submitReview('rework')">✕ На доработку</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="editorModal">
+  <div class="modal-top">
+    <button type="button" class="btn" id="btnPrevPhoto">◀</button>
+    <span id="photoIndexLabel" style="font-size:13px; min-width:36px; text-align:center;">1/1</span>
+    <button type="button" class="btn" id="btnNextPhoto">▶</button>
+    <div class="sep"></div>
+
+    <button type="button" class="btn active" id="modeBlur">Блюр</button>
+    <button type="button" class="btn" id="modeUnblur">Отмена блюра</button>
+    <button type="button" class="btn" id="modeCrop">Обрезка</button>
+    <div class="sep"></div>
+
+    <span id="shapeControls" style="display:inline-flex; gap:6px; align-items:center;">
+      <button type="button" class="btn active" id="shapeBrush">Кисть</button>
+      <button type="button" class="btn" id="shapeRect">Прямоугольник</button>
+      <label style="font-size:12px;">Размер: <input type="range" id="brushSize" min="8" max="80" value="20" style="width:65px; vertical-align:middle;"></label>
+      <label style="font-size:12px;" id="blurStrengthWrap">Сила: <input type="range" id="blurStrength" min="10" max="45" value="24" style="width:60px; vertical-align:middle;"></label>
+    </span>
+    <span id="cropControls" style="display:none; gap:6px; align-items:center;">
+      <span style="font-size:12px; color:#93c5fd;">Пропорция Instagram</span>
+      <button type="button" class="btn btn-primary" id="btnApplyCrop">✓ Применить обрезку</button>
+    </span>
+
+    <div class="sep"></div>
+    <button type="button" class="btn" id="btnUndo">↶ Отмена</button>
+    <button type="button" class="btn" id="btnZoomReset" title="Сбросить масштаб">100%</button>
+    <span id="modalStatus" style="font-size:12px; color:#d1d5db; margin-left:4px;"></span>
+
+    <div style="margin-left:auto; display:flex; gap:8px;">
+      <button type="button" class="btn" id="btnCloseModal">Закрыть</button>
+      <button type="button" class="btn btn-green" id="btnSavePhoto">✓ Сохранить</button>
+    </div>
+  </div>
+  <div class="modal-body">
+    <div id="canvasViewport">
+      <canvas id="editorCanvas"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+const GROUP_RATIO = parseFloat("{{ group.aspect_ratio|stringformat:'.4f' }}") || 0.8;
+const previewImg = document.getElementById('previewImg');
+const modal = document.getElementById('editorModal');
+const viewport = document.getElementById('canvasViewport');
+const canvas = document.getElementById('editorCanvas');
+const ctx = canvas.getContext('2d');
+
+const origCanvas = document.createElement('canvas');
+const octx = origCanvas.getContext('2d');
+const blurCanvas = document.createElement('canvas');
+const bctx = blurCanvas.getContext('2d');
+const stampCanvas = document.createElement('canvas');
+const sctx = stampCanvas.getContext('2d');
+const cropBaseCanvas = document.createElement('canvas');
+const cbctx = cropBaseCanvas.getContext('2d');
+
+let fullOrigImg = null;
+let fullBlurImg = null;
+let curCrop = { x: 0, y: 0, w: 0, h: 0 };
+
+let currentThumb = null;
+let mode = 'blur';
+let shape = 'brush';
+let drawing = false;
+let panning = false;
+let spaceDown = false;
+let panStartX = 0, panStartY = 0, panOrigX = 0, panOrigY = 0;
+
+let fitScale = 1, zoom = 1, panX = 0, panY = 0;
+
+let startX = 0, startY = 0, lastX = 0, lastY = 0;
+let snapshot = null;
+let cropBox = null;
+let cropHandle = null;
+let cropStartBox = null;
+let undoStack = [];
+let isDirty = false;
+
+const brushInput = document.getElementById('brushSize');
+const blurInput = document.getElementById('blurStrength');
+const modalStatus = document.getElementById('modalStatus');
+
+function updateCharCount() {
+  document.getElementById('charCount').textContent = document.getElementById('postText').value.length;
+}
+document.getElementById('postText').addEventListener('input', updateCharCount);
+updateCharCount();
+
+function getThumbs() {
+  return Array.from(document.querySelectorAll('.thumb'));
+}
+
+function selectThumb(thumbEl) {
+  getThumbs().forEach(t => t.classList.remove('selected'));
+  currentThumb = thumbEl || null;
+  if (thumbEl) {
+    thumbEl.classList.add('selected');
+    previewImg.src = thumbEl.dataset.url + '?t=' + Date.now();
+  } else {
+    previewImg.src = '';
+  }
+  updateNavLabel();
+}
+
+function updateNavLabel() {
+  const list = getThumbs();
+  const idx = currentThumb ? list.indexOf(currentThumb) : -1;
+  document.getElementById('photoIndexLabel').textContent = list.length ? `${idx + 1}/${list.length}` : '0/0';
+}
+
+function bindThumbs() {
+  getThumbs().forEach(t => {
+    t.onclick = () => selectThumb(t);
+  });
+}
+bindThumbs();
+if (getThumbs().length) selectThumb(getThumbs()[0]);
+
+function submitReview(action) {
+  document.getElementById('formAction').value = action;
+  document.getElementById('reviewForm').submit();
+}
+
+document.getElementById('btnDeletePhoto').onclick = async () => {
+  if (!currentThumb) return;
+  if (!confirm('Удалить это фото из группы?')) return;
+  const id = currentThumb.dataset.id;
+  const r = await fetch(`/review/{{ group.pk }}/photo/${id}/delete/`, {
+    method: 'POST',
+    headers: { 'X-CSRFToken': csrfToken },
+  });
+  const data = await r.json();
+  if (data.ok) {
+    const list = getThumbs();
+    const idx = list.indexOf(currentThumb);
+    currentThumb.remove();
+    const rest = getThumbs();
+    selectThumb(rest[Math.min(idx, rest.length - 1)] || null);
+  }
+};
+
+function applyTransform() {
+  const s = fitScale * zoom;
+  canvas.style.width = canvas.width + 'px';
+  canvas.style.height = canvas.height + 'px';
+  canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${s})`;
+  document.getElementById('btnZoomReset').textContent = Math.round(zoom * 100) + '%';
+}
+
+function resetView() {
+  if (!canvas.width || !canvas.height) return;
+  const vw = viewport.clientWidth || window.innerWidth;
+  const vh = viewport.clientHeight || (window.innerHeight - 60);
+  fitScale = Math.min(vw / canvas.width, vh / canvas.height) * 0.96;
+  zoom = 1;
+  panX = (vw - canvas.width * fitScale) / 2;
+  panY = (vh - canvas.height * fitScale) / 2;
+  applyTransform();
+}
+
+window.addEventListener('resize', () => {
+  if (modal.classList.contains('open')) resetView();
+});
+
+viewport.addEventListener('wheel', (e) => {
+  if (!canvas.width) return;
+  e.preventDefault();
+  const rect = viewport.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const oldS = fitScale * zoom;
+  const newZoom = Math.min(8, Math.max(0.5, zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+  const newS = fitScale * newZoom;
+  panX = mx - (mx - panX) * (newS / oldS);
+  panY = my - (my - panY) * (newS / oldS);
+  zoom = newZoom;
+  applyTransform();
+}, { passive: false });
+
+document.getElementById('btnZoomReset').onclick = resetView;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+viewport.addEventListener('contextmenu', e => e.preventDefault());
+
+function rebuildBlurLayer() {
+  if (!origCanvas.width || !origCanvas.height) return;
+  blurCanvas.width = origCanvas.width;
+  blurCanvas.height = origCanvas.height;
+  const scale = Math.max(origCanvas.width, origCanvas.height) / 1000;
+  const px = Math.max(8, Math.round(blurInput.value * scale));
+  bctx.save();
+  bctx.filter = `blur(${px}px)`;
+  bctx.drawImage(origCanvas, 0, 0);
+  bctx.restore();
+}
+
+function syncOrigToCrop(crop) {
+  origCanvas.width = canvas.width;
+  origCanvas.height = canvas.height;
+  if (fullOrigImg && crop.w > 0 && crop.h > 0) {
+    octx.drawImage(fullOrigImg, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
+  } else if (fullOrigImg && fullOrigImg.naturalWidth === canvas.width && fullOrigImg.naturalHeight === canvas.height) {
+    octx.drawImage(fullOrigImg, 0, 0);
+  } else {
+    octx.drawImage(canvas, 0, 0);
+  }
+  rebuildBlurLayer();
+}
+
+function loadEditorImages() {
+  if (!currentThumb) return;
+  modalStatus.textContent = 'Загрузка...';
+  undoStack = [];
+  cropBox = null;
+  isDirty = false;
+  updateNavLabel();
+
+  const img = new Image();
+  const orig = new Image();
+  const blurImg = new Image();
+  let loaded = 0;
+
+  function onAllLoaded() {
+    if (++loaded < 3) return;
+    fullOrigImg = orig;
+    fullBlurImg = blurImg;
+    curCrop = {
+      x: parseInt(currentThumb.dataset.cx || '0', 10),
+      y: parseInt(currentThumb.dataset.cy || '0', 10),
+      w: parseInt(currentThumb.dataset.cw || '0', 10),
+      h: parseInt(currentThumb.dataset.ch || '0', 10),
+    };
+
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    ctx.drawImage(img, 0, 0);
+    syncOrigToCrop(curCrop);
+    resetView();
+    if (mode === 'crop') enterCropMode();
+    modalStatus.textContent = `${canvas.width}×${canvas.height} · Колесо: зум, ПКМ: двигать`;
+  }
+
+  img.onload = onAllLoaded;
+  orig.onload = onAllLoaded;
+  blurImg.onload = onAllLoaded;
+  const t = Date.now();
+  img.src = currentThumb.dataset.url + '?t=' + t;
+  orig.src = (currentThumb.dataset.origUrl || currentThumb.dataset.url) + '?t=' + t;
+  blurImg.src = (currentThumb.dataset.blurUrl || currentThumb.dataset.url) + '?t=' + t;
+}
+
+document.getElementById('btnOpenEditor').onclick = () => {
+  if (!currentThumb) return;
+  setMode('blur');
+  modal.classList.add('open');
+  loadEditorImages();
+};
+
+document.getElementById('btnCloseModal').onclick = () => {
+  if (isDirty && !confirm('Есть несохранённые правки. Закрыть без сохранения?')) return;
+  modal.classList.remove('open');
+};
+
+async function switchPhoto(delta) {
+  const list = getThumbs();
+  if (list.length <= 1) return;
+  const idx = list.indexOf(currentThumb);
+  const next = list[(idx + delta + list.length) % list.length];
+  if (isDirty) {
+    const ok = await saveCurrentPhoto(false);
+    if (!ok) return;
+  }
+  selectThumb(next);
+  setMode('blur');
+  loadEditorImages();
+}
+
+document.getElementById('btnPrevPhoto').onclick = () => switchPhoto(-1);
+document.getElementById('btnNextPhoto').onclick = () => switchPhoto(1);
+
+function fitMaxRect(W, H, ratio) {
+  let w, h;
+  if (W > H * ratio) { h = H; w = Math.round(H * ratio); }
+  else { w = W; h = Math.round(W / ratio); }
+  return { x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w, h };
+}
+
+function enterCropMode() {
+  const src = fullBlurImg || canvas;
+  const W = src.naturalWidth || src.width;
+  const H = src.naturalHeight || src.height;
+  if (!W || !H) return;
+
+  // Сохраняем предыдущее обрезанное состояние на случай отмены режима
+  snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  snapshot._w = canvas.width;
+  snapshot._h = canvas.height;
+
+  canvas.width = W;
+  canvas.height = H;
+  cropBaseCanvas.width = W;
+  cropBaseCanvas.height = H;
+  cbctx.drawImage(src, 0, 0);
+
+  if (curCrop.w > 0 && curCrop.h > 0 && curCrop.x + curCrop.w <= W && curCrop.y + curCrop.h <= H) {
+    // Подгоняем старую рамку под точную пропорцию
+    const h = curCrop.h;
+    const w = Math.min(W, Math.round(h * GROUP_RATIO));
+    const nh = Math.round(w / GROUP_RATIO);
+    cropBox = { x: Math.min(curCrop.x, W - w), y: Math.min(curCrop.y, H - nh), w, h: nh };
+  } else {
+    cropBox = fitMaxRect(W, H, GROUP_RATIO);
+  }
+  resetView();
+  renderCropOverlay();
+}
+
+function exitCropMode(restoreSnapshot = true) {
+  if (restoreSnapshot && snapshot) {
+    canvas.width = snapshot._w;
+    canvas.height = snapshot._h;
+    ctx.putImageData(snapshot, 0, 0);
+    resetView();
+  }
+  cropBox = null;
+  cropHandle = null;
+  snapshot = null;
+  canvas.style.cursor = 'crosshair';
+}
+
+function renderCropOverlay() {
+  if (!cropBox) return;
+  ctx.drawImage(cropBaseCanvas, 0, 0);
+  const { x, y, w, h } = cropBox;
+  const scale = Math.max(canvas.width, canvas.height) / 1000;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(0, 0, canvas.width, y);
+  ctx.fillRect(0, y + h, canvas.width, canvas.height - (y + h));
+  ctx.fillRect(0, y, x, h);
+  ctx.fillRect(x + w, y, canvas.width - (x + w), h);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = Math.max(1, scale);
+  ctx.beginPath();
+  ctx.moveTo(x + w / 3, y); ctx.lineTo(x + w / 3, y + h);
+  ctx.moveTo(x + 2 * w / 3, y); ctx.lineTo(x + 2 * w / 3, y + h);
+  ctx.moveTo(x, y + h / 3); ctx.lineTo(x + w, y + h / 3);
+  ctx.moveTo(x, y + 2 * h / 3); ctx.lineTo(x + w, y + 2 * h / 3);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(2, 2.5 * scale);
+  ctx.strokeRect(x, y, w, h);
+
+  const hs = Math.max(10, 14 * scale);
+  const pts = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#111827';
+  ctx.lineWidth = Math.max(1.5, 1.5 * scale);
+  for (const [px, py] of pts) {
+    ctx.fillRect(px - hs / 2, py - hs / 2, hs, hs);
+    ctx.strokeRect(px - hs / 2, py - hs / 2, hs, hs);
+  }
+  ctx.restore();
+  modalStatus.textContent = `Обрезка (${GROUP_RATIO.toFixed(2)}): ${Math.round(w)}×${Math.round(h)}`;
+}
+
+function hitTestCrop(px, py) {
+  if (!cropBox) return null;
+  const { x, y, w, h } = cropBox;
+  const tol = 20 / (fitScale * zoom);
+
+  const nearL = Math.abs(px - x) <= tol;
+  const nearR = Math.abs(px - (x + w)) <= tol;
+  const nearT = Math.abs(py - y) <= tol;
+  const nearB = Math.abs(py - (y + h)) <= tol;
+
+  if (nearL && nearT) return 'nw';
+  if (nearR && nearT) return 'ne';
+  if (nearL && nearB) return 'sw';
+  if (nearR && nearB) return 'se';
+  if (px >= x && px <= x + w && py >= y && py <= y + h) return 'move';
+  return null;
+}
+
+const cursorMap = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', move: 'move' };
+
+function setMode(m) {
+  if (mode === 'crop' && m !== 'crop') exitCropMode(true);
+  mode = m;
+  document.getElementById('modeBlur').classList.toggle('active', m === 'blur');
+  document.getElementById('modeUnblur').classList.toggle('active', m === 'unblur');
+  document.getElementById('modeCrop').classList.toggle('active', m === 'crop');
+  document.getElementById('shapeControls').style.display = (m === 'crop') ? 'none' : 'inline-flex';
+  document.getElementById('blurStrengthWrap').style.display = (m === 'blur') ? 'inline' : 'none';
+  document.getElementById('cropControls').style.display = (m === 'crop') ? 'inline-flex' : 'none';
+  if (m === 'crop') enterCropMode();
+}
+
+document.getElementById('modeBlur').onclick = () => setMode('blur');
+document.getElementById('modeUnblur').onclick = () => setMode('unblur');
+document.getElementById('modeCrop').onclick = () => setMode('crop');
+
+document.getElementById('shapeBrush').onclick = () => {
+  shape = 'brush';
+  document.getElementById('shapeBrush').classList.add('active');
+  document.getElementById('shapeRect').classList.remove('active');
+};
+document.getElementById('shapeRect').onclick = () => {
+  shape = 'rect';
+  document.getElementById('shapeRect').classList.add('active');
+  document.getElementById('shapeBrush').classList.remove('active');
+};
+blurInput.onchange = rebuildBlurLayer;
+
+function getPos(e) {
+  const rect = viewport.getBoundingClientRect();
+  const s = fitScale * zoom;
+  return {
+    x: Math.max(0, Math.min(canvas.width, (e.clientX - rect.left - panX) / s)),
+    y: Math.max(0, Math.min(canvas.height, (e.clientY - rect.top - panY) / s)),
+  };
+}
+
+function pushUndo() {
+  if (undoStack.length >= 12) undoStack.shift();
+  undoStack.push({
+    w: canvas.width,
+    h: canvas.height,
+    crop: { ...curCrop },
+    main: ctx.getImageData(0, 0, canvas.width, canvas.height),
+    orig: octx.getImageData(0, 0, origCanvas.width, origCanvas.height),
+  });
+}
+
+function softBrushDab(cx, cy, srcCanvas) {
+  const scale = Math.max(canvas.width, canvas.height) / 1000;
+  const r = brushInput.value * scale * 1.35;
+  const rx = Math.max(0, Math.floor(cx - r));
+  const ry = Math.max(0, Math.floor(cy - r));
+  const rx2 = Math.min(canvas.width, Math.ceil(cx + r));
+  const ry2 = Math.min(canvas.height, Math.ceil(cy + r));
+  const rw = rx2 - rx, rh = ry2 - ry;
+  if (rw <= 0 || rh <= 0) return;
+
+  stampCanvas.width = rw;
+  stampCanvas.height = rh;
+  sctx.globalCompositeOperation = 'source-over';
+  sctx.clearRect(0, 0, rw, rh);
+
+  const lx = cx - rx, ly = cy - ry;
+  const grad = sctx.createRadialGradient(lx, ly, r * 0.08, lx, ly, r);
+  grad.addColorStop(0, 'rgba(0,0,0,1)');
+  grad.addColorStop(0.35, 'rgba(0,0,0,0.75)');
+  grad.addColorStop(0.7, 'rgba(0,0,0,0.22)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  sctx.fillStyle = grad;
+  sctx.fillRect(0, 0, rw, rh);
+
+  sctx.globalCompositeOperation = 'source-in';
+  sctx.drawImage(srcCanvas, rx, ry, rw, rh, 0, 0, rw, rh);
+  ctx.drawImage(stampCanvas, rx, ry);
+}
+
+function softBrushStroke(x0, y0, x1, y1, srcCanvas) {
+  const scale = Math.max(canvas.width, canvas.height) / 1000;
+  const step = Math.max(3, brushInput.value * scale * 0.25);
+  const dx = x1 - x0, dy = y1 - y0;
+  const dist = Math.hypot(dx, dy);
+  const count = Math.max(1, Math.ceil(dist / step));
+  for (let i = 0; i <= count; i++) {
+    const t = i / count;
+    softBrushDab(x0 + dx * t, y0 + dy * t, srcCanvas);
+  }
+}
+
+function softRectApply(x, y, w, h, srcCanvas) {
+  const scale = Math.max(canvas.width, canvas.height) / 1000;
+  const pad = Math.max(20, Math.round(36 * scale));
+  const rx = Math.max(0, Math.floor(x - pad));
+  const ry = Math.max(0, Math.floor(y - pad));
+  const rx2 = Math.min(canvas.width, Math.ceil(x + w + pad));
+  const ry2 = Math.min(canvas.height, Math.ceil(y + h + pad));
+  const rw = rx2 - rx, rh = ry2 - ry;
+  if (rw <= 0 || rh <= 0) return;
+
+  stampCanvas.width = rw;
+  stampCanvas.height = rh;
+  sctx.globalCompositeOperation = 'source-over';
+  sctx.clearRect(0, 0, rw, rh);
+  sctx.save();
+  sctx.filter = `blur(${Math.max(8, Math.round(pad * 0.65))}px)`;
+  sctx.fillStyle = '#000';
+  sctx.fillRect(x - rx, y - ry, w, h);
+  sctx.restore();
+
+  sctx.globalCompositeOperation = 'source-in';
+  sctx.drawImage(srcCanvas, rx, ry, rw, rh, 0, 0, rw, rh);
+  ctx.drawImage(stampCanvas, rx, ry);
+}
+
+viewport.addEventListener('pointerdown', (e) => {
+  if (!canvas.width) return;
+  if (e.button === 2 || e.button === 1 || spaceDown) {
+    viewport.setPointerCapture(e.pointerId);
+    panning = true;
+    panStartX = e.clientX; panStartY = e.clientY;
+    panOrigX = panX; panOrigY = panY;
+    canvas.style.cursor = 'grabbing';
+    return;
+  }
+  if (e.button !== 0) return;
+  const p = getPos(e);
+
+  if (mode === 'crop') {
+    const hit = hitTestCrop(p.x, p.y);
+    if (!hit) return;
+    viewport.setPointerCapture(e.pointerId);
+    drawing = true;
+    cropHandle = hit;
+    startX = p.x; startY = p.y;
+    cropStartBox = { ...cropBox };
+    return;
+  }
+
+  viewport.setPointerCapture(e.pointerId);
+  drawing = true;
+  startX = lastX = p.x;
+  startY = lastY = p.y;
+
+  if (shape === 'rect') {
+    snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  } else {
+    pushUndo();
+    const src = (mode === 'blur') ? blurCanvas : origCanvas;
+    softBrushDab(p.x, p.y, src);
+    isDirty = true;
+  }
+});
+
+viewport.addEventListener('pointermove', (e) => {
+  if (panning) {
+    panX = panOrigX + (e.clientX - panStartX);
+    panY = panOrigY + (e.clientY - panStartY);
+    applyTransform();
+    return;
+  }
+  const p = getPos(e);
+
+  if (mode === 'crop') {
+    if (!drawing) {
+      const hit = hitTestCrop(p.x, p.y);
+      canvas.style.cursor = spaceDown ? 'grab' : (cursorMap[hit] || 'default');
+      return;
+    }
+    const minW = Math.max(60, Math.round(100 * GROUP_RATIO));
+    let { x, y, w, h } = cropStartBox;
+
+    if (cropHandle === 'move') {
+      x = Math.max(0, Math.min(canvas.width - w, x + (p.x - startX)));
+      y = Math.max(0, Math.min(canvas.height - h, y + (p.y - startY)));
+    } else {
+      const anchorX = cropHandle.includes('w') ? (x + w) : x;
+      const anchorY = cropHandle.includes('n') ? (y + h) : y;
+      const dirX = cropHandle.includes('w') ? -1 : 1;
+      const dirY = cropHandle.includes('n') ? -1 : 1;
+
+      const maxW = dirX > 0 ? (canvas.width - anchorX) : anchorX;
+      const maxH = dirY > 0 ? (canvas.height - anchorY) : anchorY;
+      const limitW = Math.min(maxW, maxH * GROUP_RATIO);
+
+      let reqW = Math.abs(p.x - anchorX);
+      let reqH = Math.abs(p.y - anchorY);
+      let nw = Math.max(reqW, reqH * GROUP_RATIO);
+      nw = Math.max(minW, Math.min(limitW, nw));
+      let nh = nw / GROUP_RATIO;
+
+      x = dirX > 0 ? anchorX : (anchorX - nw);
+      y = dirY > 0 ? anchorY : (anchorY - nh);
+      w = nw; h = nh;
+    }
+    cropBox = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+    renderCropOverlay();
+    return;
+  }
+
+  if (!drawing) return;
+  if (shape === 'rect') {
+    ctx.putImageData(snapshot, 0, 0);
+    ctx.save();
+    ctx.strokeStyle = (mode === 'blur') ? '#60a5fa' : '#34d399';
+    ctx.lineWidth = Math.max(2, canvas.width / 350);
+    ctx.setLineDash([8, 6]);
+    ctx.strokeRect(startX, startY, p.x - startX, p.y - startY);
+    ctx.restore();
+  } else {
+    const src = (mode === 'blur') ? blurCanvas : origCanvas;
+    softBrushStroke(lastX, lastY, p.x, p.y, src);
+    lastX = p.x; lastY = p.y;
+    isDirty = true;
+  }
+});
+
+viewport.addEventListener('pointerup', (e) => {
+  if (panning) {
+    panning = false;
+    canvas.style.cursor = spaceDown ? 'grab' : 'crosshair';
+    return;
+  }
+  if (!drawing) return;
+  drawing = false;
+  if (mode === 'crop') {
+    cropHandle = null;
+    return;
+  }
+  const p = getPos(e);
+  if (shape === 'rect') {
+    const x = Math.min(startX, p.x), y = Math.min(startY, p.y);
+    const w = Math.abs(p.x - startX), h = Math.abs(p.y - startY);
+    ctx.putImageData(snapshot, 0, 0);
+    if (w > 6 && h > 6) {
+      pushUndo();
+      const src = (mode === 'blur') ? blurCanvas : origCanvas;
+      softRectApply(x, y, w, h, src);
+      isDirty = true;
+    }
+  }
+});
+
+document.getElementById('btnApplyCrop').onclick = () => {
+  if (!cropBox) return;
+  const { x, y, w, h } = cropBox;
+  // Сохраняем предыдущее состояние в undo перед сменой кадра
+  if (snapshot) {
+    if (undoStack.length >= 12) undoStack.shift();
+    undoStack.push({
+      w: snapshot._w, h: snapshot._h, crop: { ...curCrop },
+      main: snapshot, orig: octx.getImageData(0, 0, origCanvas.width, origCanvas.height),
+    });
+  }
+
+  canvas.width = w; canvas.height = h;
+  ctx.drawImage(cropBaseCanvas, x, y, w, h, 0, 0, w, h);
+  curCrop = { x, y, w, h };
+  syncOrigToCrop(curCrop);
+  isDirty = true;
+  exitCropMode(false);
+  mode = 'blur';
+  document.getElementById('modeBlur').classList.add('active');
+  document.getElementById('modeCrop').classList.remove('active');
+  document.getElementById('shapeControls').style.display = 'inline-flex';
+  document.getElementById('blurStrengthWrap').style.display = 'inline';
+  document.getElementById('cropControls').style.display = 'none';
+  resetView();
+  modalStatus.textContent = `Обрезано: ${w}×${h}`;
+};
+
+document.getElementById('btnUndo').onclick = () => {
+  if (!undoStack.length) return;
+  if (mode === 'crop') exitCropMode(true);
+  const st = undoStack.pop();
+  canvas.width = st.w; canvas.height = st.h;
+  ctx.putImageData(st.main, 0, 0);
+  origCanvas.width = st.w; origCanvas.height = st.h;
+  octx.putImageData(st.orig, 0, 0);
+  curCrop = st.crop || curCrop;
+  rebuildBlurLayer();
+  resetView();
+  modalStatus.textContent = `${st.w}×${st.h}`;
+};
+
+document.addEventListener('keydown', (e) => {
+  if (!modal.classList.contains('open')) return;
+  if (e.code === 'Space') { spaceDown = true; canvas.style.cursor = 'grab'; e.preventDefault(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    document.getElementById('btnUndo').click();
+  }
+});
+document.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') { spaceDown = false; canvas.style.cursor = 'crosshair'; }
+});
+
+async function saveCurrentPhoto(closeAfter = true) {
+  if (!currentThumb) return true;
+  if (mode === 'crop') exitCropMode(true);
+  const btn = document.getElementById('btnSavePhoto');
+  btn.disabled = true;
+  modalStatus.textContent = 'Сохранение...';
+
+  const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.92));
+  const fd = new FormData();
+  fd.append('image', blob, 'edited.jpg');
+  fd.append('crop_x', curCrop.x);
+  fd.append('crop_y', curCrop.y);
+  fd.append('crop_w', curCrop.w);
+  fd.append('crop_h', curCrop.h);
+
+  const id = currentThumb.dataset.id;
+  const r = await fetch(`/review/{{ group.pk }}/photo/${id}/save/`, {
+    method: 'POST',
+    headers: { 'X-CSRFToken': csrfToken },
+    body: fd,
+  });
+  const data = await r.json();
+  btn.disabled = false;
+  if (data.ok) {
+    isDirty = false;
+    const t = Date.now();
+    currentThumb.dataset.url = data.url;
+    currentThumb.dataset.cx = data.crop_x;
+    currentThumb.dataset.cy = data.crop_y;
+    currentThumb.dataset.cw = data.crop_w;
+    currentThumb.dataset.ch = data.crop_h;
+    currentThumb.querySelector('img').src = data.url + '?t=' + t;
+    previewImg.src = data.url + '?t=' + t;
+    modalStatus.textContent = 'Сохранено';
+    if (closeAfter) modal.classList.remove('open');
+    return true;
+  }
+  modalStatus.textContent = 'Ошибка сохранения!';
+  return false;
+}
+
+document.getElementById('btnSavePhoto').onclick = () => saveCurrentPhoto(true);
+</script>
+{% endblock %}

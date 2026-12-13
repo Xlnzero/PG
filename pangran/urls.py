@@ -37,6 +37,7 @@ sitemaps = {
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('review/', include('review.urls')),
     path('', include('main.urls')),
     path(
         'robots.txt',

@@ -38,6 +38,22 @@ def telegram_webhook(request):
     except ValueError:
         return HttpResponse(status=400)
 
+    umsg = update.get("message") or {}
+    utext = (umsg.get("text") or "").strip()
+    if utext.startswith("/chatid"):
+        cid = (umsg.get("chat") or {}).get("id")
+        if cid and settings.TELEGRAM_BOT_TOKEN:
+            try:
+                import requests as _req
+                _req.post(
+                    f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage",
+                    data={"chat_id": cid, "text": f"Chat ID: <code>{cid}</code>", "parse_mode": "HTML"},
+                    timeout=10,
+                )
+            except Exception:
+                logger.exception("telegram webhook: /chatid error")
+        return HttpResponse("ok")
+
     msg = update.get("channel_post")
     if msg:
         try:
