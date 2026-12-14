@@ -245,10 +245,31 @@ def api_backfill(request):
         if link:
             changes["instagram_permalink"] = link
     dry = request.POST.get("dry_run") == "1"
+
+    photos = list(post.photos.all())
+    try:
+        pc = int(request.POST.get("photos_count", "-1"))
+    except ValueError:
+        pc = -1
+    ok_count = (pc == len(photos))
+    missing = [i for i, p in enumerate(photos) if not p.original_image] if ok_count else []
+    saved = []
+    if ok_count and not dry:
+        idxs = request.POST.getlist("orig_idx")
+        ofiles = request.FILES.getlist("originals")
+        for ix, f in zip(idxs, ofiles):
+            try:
+                ix = int(ix)
+            except ValueError:
+                continue
+            if 0 <= ix < len(photos) and not photos[ix].original_image:
+                photos[ix].original_image.save(os.path.basename(f.name), f, save=True)
+                saved.append(ix)
     if changes and not dry:
         for k, v in changes.items():
             setattr(post, k, v)
         post.save(update_fields=list(changes.keys()))
     return JsonResponse({"ok": True, "dry_run": dry, "post_id": post.pk,
                          "fields": sorted(changes.keys()),
-                         "permalink": changes.get("instagram_permalink", "")})
+                         "permalink": changes.get("instagram_permalink", ""),
+                         "missing_originals": missing, "orig_saved": saved, "photos_on_site": len(photos)})
