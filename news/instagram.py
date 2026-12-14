@@ -82,10 +82,16 @@ def publish_post(post):
     _wait_ready(container)
     media_id = _call("POST", f"{user_id}/media_publish", creation_id=container)["id"]
 
+    permalink = ""
+    try:
+        permalink = (_call("GET", media_id, fields="permalink").get("permalink") or "").strip()[:255]
+    except Exception:
+        pass
     post.instagram_media_id = media_id
+    post.instagram_permalink = permalink
     post.published_to_instagram = True
     post.instagram_error = ""
-    post.save(update_fields=["instagram_media_id", "published_to_instagram", "instagram_error"])
+    post.save(update_fields=["instagram_media_id", "instagram_permalink", "published_to_instagram", "instagram_error"])
     return media_id
 
 

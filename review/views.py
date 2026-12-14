@@ -1,16 +1,18 @@
 import hmac
 import json
 import os
+import re
 import requests
 from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.files.base import ContentFile
+from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from news.models import Post
+from news.models import Post, PostPhoto
 from news.publish_api import unpublish_post
 from .models import ReviewFeedback, ReviewGroup, ReviewPhoto
 
@@ -24,10 +26,30 @@ def _check_secret(request):
 @staff_member_required
 def review_list(request):
     status = request.GET.get("status", "pending")
+    q = request.GET.get("q", "").strip()
     posts = []
     qs = ReviewGroup.objects.none()
     if status == "published":
-        posts = Post.objects.filter(status="published", source="admin").prefetch_related("photos")[:40]
+        qs_posts = Post.objects.filter(status="published", source="admin").prefetch_related("photos")
+        if q:
+            m_ig = re.search(r"instagram\.com/(?:p|reel|tv)/([^/?#]+)", q, re.I)
+            if m_ig:
+                code = m_ig.group(1)
+                qs_posts = qs_posts.filter(Q(instagram_permalink__icontains=code) | Q(instagram_media_id__icontains=code))
+            else:
+                for tok in q.split():
+                    qs_posts = qs_posts.filter(
+                        Q(title__icontains=tok)
+                        | Q(text__icontains=tok)
+                        | Q(notes__icontains=tok)
+                        | Q(internal_note__icontains=tok)
+                        | Q(group_name__icontains=tok)
+                        | Q(instagram_permalink__icontains=tok)
+                        | Q(instagram_media_id__icontains=tok)
+                    )
+            posts = qs_posts[:100]
+        else:
+            posts = qs_posts[:40]
     else:
         qs = ReviewGroup.objects.prefetch_related("photos")
         if status == "rework":
@@ -40,6 +62,7 @@ def review_list(request):
         "groups": qs,
         "posts": posts,
         "active_status": status,
+        "search_q": q,
         "review_msg": request.session.pop("review_msg", ""),
         "counts": {
             "all": ReviewGroup.objects.exclude(status__in=["synced", "unpublished"]).count(),
@@ -66,7 +89,10 @@ def review_detail(request, pk):
 def review_action(request, pk):
     group = get_object_or_404(ReviewGroup, pk=pk)
     group.post_text = request.POST.get("post_text", group.post_text).strip()
-    group.reviewer_comment = request.POST.get("reviewer_comment", "").strip()
+    if "internal_note" in request.POST:
+        group.internal_note = request.POST.get("internal_note", "").strip()
+    if "reviewer_comment" in request.POST:
+        group.reviewer_comment = request.POST.get("reviewer_comment", "").strip()
     action = request.POST.get("action", "")
     if action == "approve":
         group.status = "approved"
@@ -93,10 +119,16 @@ def review_unpublish_post(request, post_pk):
         grp.photos.all().delete()
         for pp in post.photos.all():
             if pp.image:
+                rp = ReviewPhoto(group=grp, order=pp.order)
                 with pp.image.open("rb") as pf:
-                    rp = ReviewPhoto(group=grp, order=pp.order)
-                    rp.image.save(os.path.basename(pp.image.name), ContentFile(pf.read()), save=True)
+                    rp.image.save(os.path.basename(pp.image.name), ContentFile(pf.read()), save=False)
+                if pp.original_image:
+                    with pp.original_image.open("rb") as opf:
+                        rp.original_image.save(os.path.basename(pp.original_image.name), ContentFile(opf.read()), save=False)
+                rp.save()
         grp.post_text = full_text
+        grp.notes = post.notes
+        grp.internal_note = post.internal_note
         grp.status = "draft_rework"
         grp.reviewer_comment = "Снято с публикации из панели менеджера"
         grp.save()
@@ -233,6 +265,8 @@ def api_status(request):
             "status": g.status,
             "aspect_ratio": g.aspect_ratio,
             "post_text": g.post_text,
+            "notes": g.notes,
+            "internal_note": g.internal_note,
             "reviewer_comment": g.reviewer_comment,
             "photos": [
                 {
@@ -356,3 +390,54 @@ def api_feedback_ack(request):
     if ids:
         ReviewFeedback.objects.filter(pk__in=ids).update(exported=True)
     return JsonResponse({"ok": True, "count": len(ids)})
+
+
+@staff_member_required
+def review_original(request, pk):
+    group = get_object_or_404(ReviewGroup.objects.prefetch_related("photos"), pk=pk)
+    photos = []
+    for p in group.photos.all():
+        url = p.original_image.url if p.original_image else p.image.url
+        photos.append({"url": url, "is_orig": bool(p.original_image), "blur_url": p.image.url})
+    return render(request, "review/original.html", {
+        "mode": "review",
+        "title_name": group.group_name,
+        "back_url": f"/review/{group.pk}/",
+        "notes": group.notes,
+        "post_text": group.post_text,
+        "internal_note": group.internal_note,
+        "photos": photos,
+        "group": group,
+    })
+
+
+@staff_member_required
+def review_published_original(request, post_pk):
+    post = get_object_or_404(Post.objects.prefetch_related("photos"), pk=post_pk, status="published", source="admin")
+    photos = []
+    for p in post.photos.all():
+        url = p.original_image.url if p.original_image else p.image.url
+        photos.append({"url": url, "is_orig": bool(p.original_image), "blur_url": p.image.url})
+    full_text = f"{post.title.strip()}\n\n{post.text.strip()}".strip() if post.title.strip() else post.text.strip()
+    return render(request, "review/original.html", {
+        "mode": "published",
+        "title_name": post.group_name or post.title or f"Пост #{post.pk}",
+        "back_url": "/review/?status=published",
+        "notes": post.notes,
+        "post_text": full_text,
+        "internal_note": post.internal_note,
+        "photos": photos,
+        "post": post,
+    })
+
+
+@staff_member_required
+@require_POST
+def review_published_note(request, post_pk):
+    post = get_object_or_404(Post, pk=post_pk, status="published", source="admin")
+    post.internal_note = request.POST.get("internal_note", "").strip()
+    post.save(update_fields=["internal_note"])
+    if request.POST.get("next"):
+        request.session["review_msg"] = "💾 Внутренняя заметка сохранена."
+        return redirect(request.POST["next"])
+    return JsonResponse({"ok": True, "internal_note": post.internal_note})

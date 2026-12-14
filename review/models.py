@@ -18,6 +18,7 @@ class ReviewGroup(models.Model):
     post_text = models.TextField("Текст публикации", blank=True)
     notes = models.TextField("Справка", blank=True)
     reviewer_comment = models.TextField("Комментарий редактора", blank=True)
+    internal_note = models.TextField("Цена / внутренняя заметка", blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

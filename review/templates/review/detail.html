@@ -33,6 +33,7 @@
   <a class="btn" href="/review/">← К списку</a>
   <h2 style="margin:0; font-size:20px;">{{ group.group_name }}</h2>
   <span class="badge badge-{{ group.status }}">{{ group.get_status_display }}</span>
+  <a class="btn" href="/review/{{ group.pk }}/original/" style="margin-left:auto;">👁 Оригинал и данные ИИ</a>
 </div>
 
 <div class="grid">
@@ -74,8 +75,8 @@
       <textarea name="post_text" rows="16" id="postText">{{ group.post_text }}</textarea>
       <div style="font-size:12px; color:#9ca3af; margin:4px 0 12px;">Символов: <span id="charCount">0</span></div>
 
-      <label style="display:block; font-weight:600; margin-bottom:6px;">Комментарий (если на доработку)</label>
-      <textarea name="reviewer_comment" rows="2" placeholder="Что поправить...">{{ group.reviewer_comment }}</textarea>
+      <label style="display:block; font-weight:600; margin-bottom:6px;">💰 Цена / внутренняя заметка (никуда не публикуется)</label>
+      <textarea name="internal_note" rows="2" placeholder="Стоимость, детали заказа...">{{ group.internal_note }}</textarea>
 
       <input type="hidden" name="action" id="formAction" value="approve">
       <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:14px;">

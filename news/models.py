@@ -51,6 +51,9 @@ class Post(models.Model):
     last_photo_at = models.DateTimeField(null=True, blank=True)
     group_name = models.CharField(max_length=120, blank=True, default='')
     telegram_ids = models.CharField(max_length=200, blank=True, default='')
+    notes = models.TextField('Справка / данные ИИ', blank=True, default='')
+    internal_note = models.TextField('Цена / внутренняя заметка', blank=True, default='')
+    instagram_permalink = models.CharField('Ссылка Instagram', max_length=255, blank=True, default='')
 
     class Meta:
         ordering = ['-created_at']
@@ -73,6 +76,7 @@ class PostPhoto(models.Model):
     """Одно фото поста. У поста их может быть несколько (альбом, карусель)."""
     post = models.ForeignKey(Post, related_name='photos', on_delete=models.CASCADE)
     image = models.ImageField(upload_to='news/%Y/%m/')
+    original_image = models.ImageField(upload_to='news_orig/%Y/%m/', blank=True, null=True)
     order = models.PositiveSmallIntegerField(default=0)
     telegram_file_unique_id = models.CharField(max_length=100, null=True, blank=True)
 

@@ -1,0 +1,64 @@
+{% extends "review/base.html" %}
+{% block title %}{{ title_name }} — Оригиналы и данные ИИ{% endblock %}
+{% block content %}
+<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:16px;">
+  <a class="btn" href="{{ back_url }}">← Назад</a>
+  <h2 style="margin:0; font-size:20px;">👁 {{ title_name }} — оригиналы и данные ИИ</h2>
+  {% if post %}
+    <a class="btn" href="/news/{{ post.slug }}/" target="_blank">На сайте ↗</a>
+    {% if post.instagram_permalink %}
+      <a class="btn" href="{{ post.instagram_permalink }}" target="_blank">Instagram ↗</a>
+    {% endif %}
+  {% endif %}
+</div>
+
+<div style="display:grid; grid-template-columns: 1.2fr 1fr; gap:20px; align-items:start;">
+  <div style="background:#1b1f24; border:1px solid #2a3038; border-radius:12px; padding:16px;">
+    <div style="font-weight:600; margin-bottom:10px; color:#f3f4f6;">Фото без блюра ({{ photos|length }})</div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px;">
+      {% for ph in photos %}
+      <div style="background:#0d0f12; border:1px solid #2a3038; border-radius:10px; overflow:hidden;">
+        <a href="{{ ph.url }}" target="_blank" title="Открыть в полном размере">
+          <img src="{{ ph.url }}" style="width:100%; height:240px; object-fit:contain; display:block; background:#090b0d;">
+        </a>
+        <div style="padding:6px 10px; font-size:12px; color:#9ca3af; display:flex; justify-content:space-between;">
+          <span>{% if ph.is_orig %}Оригинал без блюра{% else %}Загруженное фото (без оригинала){% endif %}</span>
+          <a href="{{ ph.blur_url }}" target="_blank" style="color:#93c5fd; text-decoration:none;">блюр ↗</a>
+        </div>
+      </div>
+      {% empty %}
+      <div style="color:#9ca3af;">Фото не найдены.</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div style="display:flex; flex-direction:column; gap:16px;">
+    <div style="background:#1b1f24; border:1px solid #2a3038; border-radius:12px; padding:16px;">
+      <div style="font-weight:600; margin-bottom:8px; color:#93c5fd;">🔒 Данные ИИ (ФИО, даты, паспорт, описание)</div>
+      <pre style="white-space:pre-wrap; font-family:inherit; font-size:13px; color:#e5e7eb; margin:0; background:#111418; padding:12px; border-radius:8px; border:1px solid #262b33;">{{ notes|default:"(справка от ИИ пуста)" }}</pre>
+    </div>
+
+    {% if post %}
+    <div style="background:#1b1f24; border:1px solid #2a3038; border-radius:12px; padding:16px;">
+      <form method="post" action="/review/published/{{ post.pk }}/note/">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="/review/published/{{ post.pk }}/original/">
+        <label style="display:block; font-weight:600; margin-bottom:8px; color:#6ee7b7;">💰 Цена / внутренняя заметка (никуда не публикуется)</label>
+        <textarea name="internal_note" rows="3" placeholder="Например: 3400 руб, установка Гродно..." style="width:100%; background:#111418; color:#f3f4f6; border:1px solid #363d47; border-radius:8px; padding:10px; font-family:inherit; font-size:13px;">{{ internal_note }}</textarea>
+        <button type="submit" class="btn btn-green" style="margin-top:8px;">💾 Сохранить заметку</button>
+      </form>
+    </div>
+    {% elif internal_note %}
+    <div style="background:#1b1f24; border:1px solid #2a3038; border-radius:12px; padding:16px;">
+      <div style="font-weight:600; margin-bottom:6px; color:#6ee7b7;">💰 Цена / внутренняя заметка</div>
+      <div style="font-size:13px; color:#e5e7eb; white-space:pre-wrap;">{{ internal_note }}</div>
+    </div>
+    {% endif %}
+
+    <div style="background:#1b1f24; border:1px solid #2a3038; border-radius:12px; padding:16px;">
+      <div style="font-weight:600; margin-bottom:8px; color:#f3f4f6;">Текст публикации</div>
+      <pre style="white-space:pre-wrap; font-family:inherit; font-size:13px; color:#d1d5db; margin:0; background:#111418; padding:12px; border-radius:8px; border:1px solid #262b33;">{{ post_text|default:"(пусто)" }}</pre>
+    </div>
+  </div>
+</div>
+{% endblock %}

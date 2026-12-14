@@ -29,15 +29,26 @@ def api_publish(request):
         return JsonResponse({"ok": False, "error": "нужны text и photos"}, status=400)
 
     group_name = request.POST.get("group_name", "").strip()[:120]
-    post = Post.objects.create(title=title[:200], text=text, status="published", source="admin", group_name=group_name)
+    notes = request.POST.get("notes", "").strip()
+    internal_note = request.POST.get("internal_note", "").strip()
+    orig_files = request.FILES.getlist("originals")
+    orig_map = {os.path.basename(f.name): f for f in orig_files}
+    post = Post.objects.create(
+        title=title[:200], text=text, status="published", source="admin",
+        group_name=group_name, notes=notes, internal_note=internal_note,
+    )
     for i, f in enumerate(files[:10]):
-        PostPhoto.objects.create(post=post, image=f, order=i)
+        bn = os.path.basename(f.name)
+        orig_f = orig_map.get(bn) or (orig_files[i] if i < len(orig_files) else None)
+        PostPhoto.objects.create(post=post, image=f, original_image=orig_f, order=i)
 
     result = {"ok": True, "post_id": post.pk,
               "url": settings.SITE_URL.rstrip("/") + "/news/" + post.slug + "/"}
     if request.POST.get("instagram") == "1":
         try:
             result["instagram_id"] = publish_post(post)
+            if post.instagram_permalink:
+                result["instagram_url"] = post.instagram_permalink
         except Exception as e:
             post.instagram_error = clean(e)[:1000]
             post.save(update_fields=["instagram_error"])
@@ -136,8 +147,9 @@ def unpublish_post(post, ig_id="", tg_ids=None):
 
     if post is not None:
         for p in post.photos.all():
-            if p.image:
-                p.image.delete(save=False)
+            for f in (p.image, p.original_image):
+                if f:
+                    f.delete(save=False)
         post.delete()
         result["site"] = "удалён"
     else:
