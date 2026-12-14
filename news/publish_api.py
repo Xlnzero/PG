@@ -203,3 +203,52 @@ def api_notify(request):
         return JsonResponse({"ok": False, "error": str(j.get("description")),
                              "migrate_to": (j.get("parameters") or {}).get("migrate_to_chat_id")}, status=502)
     return JsonResponse({"ok": True})
+
+
+def _fetch_permalink(media_id):
+    from .instagram import _call
+    try:
+        return (_call("GET", media_id, fields="permalink").get("permalink") or "").strip()[:255]
+    except Exception:
+        return ""
+
+
+@csrf_exempt
+@require_POST
+def api_backfill(request):
+    """One-off fill of OLD posts. Fills only EMPTY fields. dry_run=1 saves nothing.
+    Params: site_url, group_name, notes, internal_note, telegram_ids, instagram_id."""
+    if not _secret_ok(request):
+        return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
+    slug = _slug_from(request.POST.get("site_url") or request.POST.get("slug") or "")
+    post = Post.objects.filter(slug=slug).first() if slug else None
+    if post is None:
+        return JsonResponse({"ok": False, "error": "post not found", "slug": slug}, status=404)
+    if post.source != "admin":
+        return JsonResponse({"ok": False, "error": "source=%s, skip" % post.source}, status=400)
+    changes = {}
+    for f in ("group_name", "notes", "internal_note", "telegram_ids"):
+        val = request.POST.get(f, "").strip()
+        if f == "group_name":
+            val = val[:120]
+        if f == "telegram_ids":
+            val = val[:200]
+        if val and not getattr(post, f):
+            changes[f] = val
+    ig_id = request.POST.get("instagram_id", "").strip()[:100]
+    if ig_id and not post.instagram_media_id:
+        changes["instagram_media_id"] = ig_id
+        changes["published_to_instagram"] = True
+    media_id = changes.get("instagram_media_id") or post.instagram_media_id
+    if media_id and not post.instagram_permalink:
+        link = _fetch_permalink(media_id)
+        if link:
+            changes["instagram_permalink"] = link
+    dry = request.POST.get("dry_run") == "1"
+    if changes and not dry:
+        for k, v in changes.items():
+            setattr(post, k, v)
+        post.save(update_fields=list(changes.keys()))
+    return JsonResponse({"ok": True, "dry_run": dry, "post_id": post.pk,
+                         "fields": sorted(changes.keys()),
+                         "permalink": changes.get("instagram_permalink", "")})
