@@ -30,7 +30,9 @@ def review_list(request):
         posts = Post.objects.filter(status="published", source="admin").prefetch_related("photos")[:40]
     else:
         qs = ReviewGroup.objects.prefetch_related("photos")
-        if status in ("pending", "approved", "publish_now", "rework", "synced"):
+        if status == "rework":
+            qs = qs.filter(status__in=["rework", "draft_rework"])
+        elif status in ("pending", "approved", "publish_now", "synced"):
             qs = qs.filter(status=status)
         else:
             qs = qs.exclude(status__in=["synced", "unpublished"])
@@ -44,7 +46,7 @@ def review_list(request):
             "pending": ReviewGroup.objects.filter(status="pending").count(),
             "approved": ReviewGroup.objects.filter(status="approved").count(),
             "publish_now": ReviewGroup.objects.filter(status="publish_now").count(),
-            "rework": ReviewGroup.objects.filter(status="rework").count(),
+            "rework": ReviewGroup.objects.filter(status__in=["rework", "draft_rework"]).count(),
             "published": Post.objects.filter(status="published", source="admin").count(),
         },
     })
@@ -81,31 +83,32 @@ def review_action(request, pk):
 def review_unpublish_post(request, post_pk):
     post = get_object_or_404(Post, pk=post_pk, status="published", source="admin")
     group_name = (post.group_name or "").strip()
-    res = unpublish_post(post)
     if group_name:
-        grp = ReviewGroup.objects.filter(group_name=group_name).first()
-        if grp:
-            for p in grp.photos.all():
-                for f in (p.image, p.original_image, p.base_blurred_image):
-                    if f:
-                        f.delete(save=False)
-            grp.photos.all().delete()
-            grp.status = "unpublished"
-            grp.reviewer_comment = "Удалено из панели менеджера"
-            grp.save(update_fields=["status", "reviewer_comment", "updated_at"])
-        else:
-            ReviewGroup.objects.create(
-                group_name=group_name,
-                status="unpublished",
-                reviewer_comment="Удалено из панели менеджера",
-            )
+        full_text = f"{post.title.strip()}\n\n{post.text.strip()}".strip() if post.title.strip() else post.text.strip()
+        grp, _ = ReviewGroup.objects.get_or_create(group_name=group_name)
+        for p in grp.photos.all():
+            for f in (p.image, p.original_image, p.base_blurred_image):
+                if f:
+                    f.delete(save=False)
+        grp.photos.all().delete()
+        for pp in post.photos.all():
+            if pp.image:
+                with pp.image.open("rb") as pf:
+                    rp = ReviewPhoto(group=grp, order=pp.order)
+                    rp.image.save(os.path.basename(pp.image.name), ContentFile(pf.read()), save=True)
+        grp.post_text = full_text
+        grp.status = "draft_rework"
+        grp.reviewer_comment = "Снято с публикации из панели менеджера"
+        grp.save()
+
+    res = unpublish_post(post)
     parts = [
         f"Сайт: {res.get('site', '—')}",
         f"Instagram: {res.get('instagram', 'не был опубликован' if not res.get('instagram_id') else '—')}",
         f"Telegram: {res.get('telegram', 'номера сообщений не сохранены (для старых постов удали вручную)')}",
     ]
     if group_name:
-        parts.append(f"группа {group_name} уйдёт в _доработка при следующей синхронизации")
+        parts.append(f"группа {group_name} перенесена во вкладку «На доработку»")
     request.session["review_msg"] = "🗑 Публикация обработана: " + " · ".join(parts)
     return redirect("/review/?status=published")
 

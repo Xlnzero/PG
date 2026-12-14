@@ -9,6 +9,7 @@ class ReviewGroup(models.Model):
         ("rework", "На доработку"),
         ("synced", "Забрано в работу"),
         ("unpublished", "Снята с публикации"),
+        ("draft_rework", "Снята (на доработке)"),
     ]
 
     group_name = models.CharField("Группа", max_length=120, unique=True)
