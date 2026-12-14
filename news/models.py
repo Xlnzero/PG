@@ -49,6 +49,8 @@ class Post(models.Model):
     published_to_instagram = models.BooleanField(default=False)
     instagram_error = models.TextField(blank=True, default='')
     last_photo_at = models.DateTimeField(null=True, blank=True)
+    group_name = models.CharField(max_length=120, blank=True, default='')
+    telegram_ids = models.CharField(max_length=200, blank=True, default='')
 
     class Meta:
         ordering = ['-created_at']

@@ -10,6 +10,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from news.models import Post
+from news.publish_api import unpublish_post
 from .models import ReviewGroup, ReviewPhoto
 
 
@@ -22,20 +24,28 @@ def _check_secret(request):
 @staff_member_required
 def review_list(request):
     status = request.GET.get("status", "pending")
-    qs = ReviewGroup.objects.prefetch_related("photos")
-    if status in ("pending", "approved", "publish_now", "rework", "synced"):
-        qs = qs.filter(status=status)
+    posts = []
+    qs = ReviewGroup.objects.none()
+    if status == "published":
+        posts = Post.objects.filter(status="published", source="admin").prefetch_related("photos")[:40]
     else:
-        qs = qs.exclude(status="synced")
+        qs = ReviewGroup.objects.prefetch_related("photos")
+        if status in ("pending", "approved", "publish_now", "rework", "synced"):
+            qs = qs.filter(status=status)
+        else:
+            qs = qs.exclude(status__in=["synced", "unpublished"])
     return render(request, "review/list.html", {
         "groups": qs,
+        "posts": posts,
         "active_status": status,
+        "review_msg": request.session.pop("review_msg", ""),
         "counts": {
-            "all": ReviewGroup.objects.exclude(status="synced").count(),
+            "all": ReviewGroup.objects.exclude(status__in=["synced", "unpublished"]).count(),
             "pending": ReviewGroup.objects.filter(status="pending").count(),
             "approved": ReviewGroup.objects.filter(status="approved").count(),
             "publish_now": ReviewGroup.objects.filter(status="publish_now").count(),
             "rework": ReviewGroup.objects.filter(status="rework").count(),
+            "published": Post.objects.filter(status="published", source="admin").count(),
         },
     })
 
@@ -64,6 +74,40 @@ def review_action(request, pk):
         group.status = "rework"
     group.save()
     return redirect("/review/?status=pending")
+
+
+@staff_member_required
+@require_POST
+def review_unpublish_post(request, post_pk):
+    post = get_object_or_404(Post, pk=post_pk, status="published", source="admin")
+    group_name = (post.group_name or "").strip()
+    res = unpublish_post(post)
+    if group_name:
+        grp = ReviewGroup.objects.filter(group_name=group_name).first()
+        if grp:
+            for p in grp.photos.all():
+                for f in (p.image, p.original_image, p.base_blurred_image):
+                    if f:
+                        f.delete(save=False)
+            grp.photos.all().delete()
+            grp.status = "unpublished"
+            grp.reviewer_comment = "Удалено из панели менеджера"
+            grp.save(update_fields=["status", "reviewer_comment", "updated_at"])
+        else:
+            ReviewGroup.objects.create(
+                group_name=group_name,
+                status="unpublished",
+                reviewer_comment="Удалено из панели менеджера",
+            )
+    parts = [
+        f"Сайт: {res.get('site', '—')}",
+        f"Instagram: {res.get('instagram', 'не был опубликован' if not res.get('instagram_id') else '—')}",
+        f"Telegram: {res.get('telegram', 'номера сообщений не сохранены (для старых постов удали вручную)')}",
+    ]
+    if group_name:
+        parts.append(f"группа {group_name} уйдёт в _доработка при следующей синхронизации")
+    request.session["review_msg"] = "🗑 Публикация обработана: " + " · ".join(parts)
+    return redirect("/review/?status=published")
 
 
 @staff_member_required

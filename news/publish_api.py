@@ -28,7 +28,8 @@ def api_publish(request):
     if not text or not files:
         return JsonResponse({"ok": False, "error": "нужны text и photos"}, status=400)
 
-    post = Post.objects.create(title=title[:200], text=text, status="published", source="admin")
+    group_name = request.POST.get("group_name", "").strip()[:120]
+    post = Post.objects.create(title=title[:200], text=text, status="published", source="admin", group_name=group_name)
     for i, f in enumerate(files[:10]):
         PostPhoto.objects.create(post=post, image=f, order=i)
 
@@ -46,7 +47,8 @@ def api_publish(request):
         try:
             ids = send_telegram(post, caption)
             post.published_to_telegram = True
-            post.save(update_fields=["published_to_telegram"])
+            post.telegram_ids = ",".join(str(x) for x in ids)
+            post.save(update_fields=["published_to_telegram", "telegram_ids"])
             result["telegram"] = "ok"
             result["telegram_ids"] = ids
         except Exception as e:
@@ -100,25 +102,12 @@ def _slug_from(value):
     return m.group(1) if m else (value or "").strip()
 
 
-@csrf_exempt
-@require_POST
-def api_unpublish(request):
-    """Удаление публикации: Instagram, сообщения Telegram и пост на сайте.
-    Защита: секрет в заголовке. Параметры: site_url (или slug), telegram_ids (через запятую),
-    instagram_id (необязательно: иначе берётся из поста), dry_run=1 (только показать, что будет удалено).
-    Удаляются только посты, созданные через API (source=admin)."""
-    if not _secret_ok(request):
-        return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
-    slug = _slug_from(request.POST.get("site_url") or request.POST.get("slug") or "")
-    post = Post.objects.filter(slug=slug).first() if slug else None
-    if post is not None and post.source != "admin":
-        return JsonResponse({"ok": False, "error": "пост не из API (source=%s), не удаляю" % post.source}, status=400)
-    ig_id = (request.POST.get("instagram_id") or (post.instagram_media_id if post else "") or "").strip()
-    tg_ids = [int(x) for x in re.findall(r"\d+", request.POST.get("telegram_ids", ""))]
+def unpublish_post(post, ig_id="", tg_ids=None):
+    """Удаляет публикацию из Instagram, Telegram и с сайта (вместе с файлами фото)."""
+    ig_id = (ig_id or (post.instagram_media_id if post else "") or "").strip()
+    if tg_ids is None:
+        tg_ids = [int(x) for x in re.findall(r"\d+", post.telegram_ids)] if post and post.telegram_ids else []
     result = {"ok": True, "post_found": post is not None, "instagram_id": ig_id, "telegram_ids": tg_ids}
-    if request.POST.get("dry_run") == "1":
-        result["dry_run"] = True
-        return JsonResponse(result)
 
     if ig_id:
         try:
@@ -146,11 +135,37 @@ def api_unpublish(request):
         result["telegram"] = "не удалено: нет токена или id канала"
 
     if post is not None:
+        for p in post.photos.all():
+            if p.image:
+                p.image.delete(save=False)
         post.delete()
         result["site"] = "удалён"
     else:
         result["site"] = "пост не найден (возможно, уже удалён)"
-    return JsonResponse(result)
+    return result
+
+
+@csrf_exempt
+@require_POST
+def api_unpublish(request):
+    """Удаление публикации: Instagram, сообщения Telegram и пост на сайте.
+    Защита: секрет в заголовке. Параметры: site_url (или slug), telegram_ids (через запятую),
+    instagram_id (необязательно: иначе берётся из поста), dry_run=1 (только показать, что будет удалено).
+    Удаляются только посты, созданные через API (source=admin)."""
+    if not _secret_ok(request):
+        return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
+    slug = _slug_from(request.POST.get("site_url") or request.POST.get("slug") or "")
+    post = Post.objects.filter(slug=slug).first() if slug else None
+    if post is not None and post.source != "admin":
+        return JsonResponse({"ok": False, "error": "пост не из API (source=%s), не удаляю" % post.source}, status=400)
+    ig_id = (request.POST.get("instagram_id") or (post.instagram_media_id if post else "") or "").strip()
+    raw_tg = request.POST.get("telegram_ids", "")
+    tg_ids = [int(x) for x in re.findall(r"\d+", raw_tg)] if raw_tg else None
+    if request.POST.get("dry_run") == "1":
+        if tg_ids is None:
+            tg_ids = [int(x) for x in re.findall(r"\d+", post.telegram_ids)] if post and post.telegram_ids else []
+        return JsonResponse({"ok": True, "dry_run": True, "post_found": post is not None, "instagram_id": ig_id, "telegram_ids": tg_ids})
+    return JsonResponse(unpublish_post(post, ig_id=ig_id, tg_ids=tg_ids))
 
 
 @csrf_exempt

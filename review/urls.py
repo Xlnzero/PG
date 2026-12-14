@@ -7,6 +7,7 @@ urlpatterns = [
     path("<int:pk>/action/", views.review_action, name="review_action"),
     path("<int:pk>/photo/<int:photo_pk>/save/", views.review_save_photo, name="review_save_photo"),
     path("<int:pk>/photo/<int:photo_pk>/delete/", views.review_delete_photo, name="review_delete_photo"),
+    path("published/<int:post_pk>/unpublish/", views.review_unpublish_post, name="review_unpublish_post"),
     path("api/push/", views.api_push, name="review_api_push"),
     path("api/status/", views.api_status, name="review_api_status"),
     path("api/ack/", views.api_ack, name="review_api_ack"),
