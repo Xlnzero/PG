@@ -44,3 +44,27 @@ class ReviewPhoto(models.Model):
 
     def __str__(self):
         return f"{self.group.group_name} #{self.order}"
+
+
+class ReviewFeedback(models.Model):
+    CATEGORY_CHOICES = [
+        ("site", "Сайт / Интерфейс"),
+        ("text", "Генерация текста"),
+        ("blur", "Блюр"),
+        ("photo", "Фото / Кадр"),
+        ("other", "Другое"),
+    ]
+
+    author = models.CharField("Автор", max_length=80, blank=True)
+    category = models.CharField("Раздел", max_length=20, choices=CATEGORY_CHOICES, default="other")
+    group_name = models.CharField("Группа", max_length=120, blank=True)
+    page_url = models.CharField("Страница", max_length=255, blank=True)
+    message = models.TextField("Замечание / предложение")
+    exported = models.BooleanField("Выгружено на Я.Диск", default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+    def __str__(self):
+        return f"[{self.get_category_display()}] {self.author}: {self.message[:40]}"

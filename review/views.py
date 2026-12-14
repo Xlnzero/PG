@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST
 
 from news.models import Post
 from news.publish_api import unpublish_post
-from .models import ReviewGroup, ReviewPhoto
+from .models import ReviewFeedback, ReviewGroup, ReviewPhoto
 
 
 def _check_secret(request):
@@ -300,3 +300,59 @@ def api_notify(request):
             "migrate_to": (j.get("parameters") or {}).get("migrate_to_chat_id"),
         }, status=502)
     return JsonResponse({"ok": True})
+
+
+@staff_member_required
+@require_POST
+def review_feedback_add(request):
+    msg = request.POST.get("message", "").strip()
+    if not msg:
+        return JsonResponse({"ok": False, "error": "Введите текст правки"}, status=400)
+    cat = request.POST.get("category", "other").strip()
+    allowed = {c[0] for c in ReviewFeedback.CATEGORY_CHOICES}
+    if cat not in allowed:
+        cat = "other"
+    fb = ReviewFeedback.objects.create(
+        author=request.user.username or "staff",
+        category=cat,
+        group_name=request.POST.get("group_name", "").strip()[:120],
+        page_url=request.POST.get("page_url", "").strip()[:255],
+        message=msg,
+    )
+    return JsonResponse({"ok": True, "id": fb.pk})
+
+
+@csrf_exempt
+def api_feedback_pending(request):
+    if not _check_secret(request):
+        return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
+    qs = ReviewFeedback.objects.filter(exported=False).order_by("created_at", "id")
+    items = [
+        {
+            "id": fb.pk,
+            "author": fb.author,
+            "category": fb.category,
+            "category_label": fb.get_category_display(),
+            "group_name": fb.group_name,
+            "page_url": fb.page_url,
+            "message": fb.message,
+            "created_at": fb.created_at.strftime("%Y-%m-%d %H:%M"),
+        }
+        for fb in qs
+    ]
+    return JsonResponse({"ok": True, "items": items})
+
+
+@csrf_exempt
+@require_POST
+def api_feedback_ack(request):
+    if not _check_secret(request):
+        return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
+    raw = request.POST.get("ids", "").strip()
+    try:
+        ids = [int(x) for x in json.loads(raw)] if raw.startswith("[") else [int(x) for x in raw.split(",") if x.strip()]
+    except Exception:
+        return JsonResponse({"ok": False, "error": "bad ids"}, status=400)
+    if ids:
+        ReviewFeedback.objects.filter(pk__in=ids).update(exported=True)
+    return JsonResponse({"ok": True, "count": len(ids)})

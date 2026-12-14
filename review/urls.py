@@ -12,4 +12,7 @@ urlpatterns = [
     path("api/status/", views.api_status, name="review_api_status"),
     path("api/ack/", views.api_ack, name="review_api_ack"),
     path("api/notify/", views.api_notify, name="review_api_notify"),
+    path("feedback/add/", views.review_feedback_add, name="review_feedback_add"),
+    path("api/feedback/pending/", views.api_feedback_pending, name="review_api_feedback_pending"),
+    path("api/feedback/ack/", views.api_feedback_ack, name="review_api_feedback_ack"),
 ]
